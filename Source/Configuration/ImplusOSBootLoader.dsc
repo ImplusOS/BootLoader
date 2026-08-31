@@ -29,4 +29,4 @@
   RegisterFilterLib|MdePkg/Library/RegisterFilterLibNull/RegisterFilterLibNull.inf
 
 [Components]
-  BootLoader/Configuration/ImplusOSBootLoader.inf
+  BootLoader/Source/Configuration/ImplusOSBootLoader.inf
