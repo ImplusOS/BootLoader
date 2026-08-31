@@ -12,8 +12,8 @@
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
 
-#include "../../../BootManager/Handoff.h"
-#include "../../../BootManager/ISO9660.h"
+#include "../../../../BootManager/Source/Handoff.h"
+#include "../../../../BootManager/Source/ISO9660.h"
 
 #define ISO_SECTOR_SIZE         2048U
 #define MAX_MEDIA_BLOCK_SIZE    4096U
@@ -962,7 +962,7 @@ UefiMain (
     gBS->FreePool (Handoff);
     return Status;
   }
-
+  
   Status = StartBootManager (ImageHandle, SystemTable);
   if (EFI_ERROR (Status)) {
     return Status;

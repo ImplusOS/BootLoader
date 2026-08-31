@@ -1,5 +1,5 @@
-#include "../../../BootManager/BIOS/BIOS_Handoff.h"
-#include "../../../BootManager/ISO9660.h"
+#include "../../../../BootManager/Source/BIOS/BIOS_Handoff.h"
+#include "../../../../BootManager/Source/ISO9660.h"
 #include <stdint.h>
 #include <stddef.h>
 #include "interfaces/hal_cpu.h"
