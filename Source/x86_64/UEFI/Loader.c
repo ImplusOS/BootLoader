@@ -13,6 +13,7 @@
 #include <Protocol/SimpleFileSystem.h>
 
 #include "../../../../BootManager/Source/Handoff.h"
+#include "../../../../BootManager/Source/Bgrt.h"
 #include "../../../../BootManager/Source/ISO9660.h"
 
 #define ISO_SECTOR_SIZE         2048U
@@ -92,6 +93,19 @@ ReadLe32 (
          ((UINT32)P[1] << 8) |
          ((UINT32)P[2] << 16) |
          ((UINT32)P[3] << 24);
+}
+
+STATIC
+UINT64
+ReadLe64 (
+  IN CONST UINT8 *P
+  )
+{
+  if (P == NULL) {
+    return 0;
+  }
+
+  return (UINT64)ReadLe32 (P) | ((UINT64)ReadLe32 (P + 4) << 32);
 }
 
 STATIC
@@ -360,6 +374,131 @@ DiscoverAcpiRsdp (
       return;
     }
   }
+}
+
+STATIC
+CONST BGRT_TABLE *
+FindBgrtTableFromRsdp (
+  IN UINT64 RsdpAddress
+  )
+{
+  if (RsdpAddress == 0) {
+    return NULL;
+  }
+
+  CONST ACPI_RSDP_V1 *V1 = (CONST ACPI_RSDP_V1 *)(UINTN)RsdpAddress;
+  if ((V1->Signature[0] != 'R') || (V1->Signature[1] != 'S') ||
+      (V1->Signature[2] != 'D') || (V1->Signature[3] != ' ') ||
+      (V1->Signature[4] != 'P') || (V1->Signature[5] != 'T') ||
+      (V1->Signature[6] != 'R') || (V1->Signature[7] != ' ') ||
+      (bgrt_checksum8 (V1, (UINT32)sizeof (*V1)) != 0)) {
+    return NULL;
+  }
+
+  BOOLEAN UseXsdt = FALSE;
+  UINT64  RootAddress = (UINT64)V1->RsdtAddress;
+
+  if (V1->Revision >= 2) {
+    CONST ACPI_RSDP_V2 *V2 = (CONST ACPI_RSDP_V2 *)(UINTN)RsdpAddress;
+    if ((V2->Length >= sizeof (*V2)) && (V2->Length <= 64) &&
+        (bgrt_checksum8 (V2, V2->Length) == 0) &&
+        (V2->XsdtAddress != 0)) {
+      RootAddress = V2->XsdtAddress;
+      UseXsdt = TRUE;
+    }
+  }
+
+  if (RootAddress == 0) {
+    return NULL;
+  }
+
+  CONST BGRT_SDT_HEADER *Root =
+      (CONST BGRT_SDT_HEADER *)(UINTN)RootAddress;
+  if ((Root->Signature[0] != 'X') && (Root->Signature[0] != 'R')) {
+    return NULL;
+  }
+  if (UseXsdt) {
+    if ((Root->Signature[0] != 'X') || (Root->Signature[1] != 'S') ||
+        (Root->Signature[2] != 'D') || (Root->Signature[3] != 'T')) {
+      return NULL;
+    }
+  } else {
+    if ((Root->Signature[0] != 'R') || (Root->Signature[1] != 'S') ||
+        (Root->Signature[2] != 'D') || (Root->Signature[3] != 'T')) {
+      return NULL;
+    }
+  }
+  if ((Root->Length < sizeof (*Root)) || (Root->Length > 0x01000000U) ||
+      (bgrt_checksum8 (Root, Root->Length) != 0)) {
+    return NULL;
+  }
+
+  UINT32 EntryBytes = Root->Length - (UINT32)sizeof (*Root);
+  CONST UINT8 *Entries = (CONST UINT8 *)Root + sizeof (*Root);
+  UINT32 EntrySize = UseXsdt ? 8U : 4U;
+  UINT32 EntryCount = EntryBytes / EntrySize;
+  for (UINT32 Index = 0; Index < EntryCount; Index++) {
+    CONST UINT8 *Entry = Entries + (UINTN)Index * EntrySize;
+    UINT64 TableAddress = UseXsdt ? ReadLe64 (Entry) : (UINT64)ReadLe32 (Entry);
+    if (TableAddress == 0) {
+      continue;
+    }
+
+    CONST BGRT_TABLE *Table = (CONST BGRT_TABLE *)(UINTN)TableAddress;
+    if ((Table->Signature[0] != 'B') || (Table->Signature[1] != 'G') ||
+        (Table->Signature[2] != 'R') || (Table->Signature[3] != 'T')) {
+      continue;
+    }
+    if ((Table->Length < sizeof (*Table)) || (Table->Length > 4096U)) {
+      continue;
+    }
+    if (bgrt_checksum8 (Table, Table->Length) != 0) {
+      continue;
+    }
+    return Table;
+  }
+
+  return NULL;
+}
+
+STATIC
+VOID
+DiscoverBgrt (
+  IN OUT BOOTLOADER_HANDOFF *Handoff
+  )
+{
+  if ((Handoff == NULL) || (Handoff->AcpiRsdpAddress == 0)) {
+    return;
+  }
+
+  CONST BGRT_TABLE *Table =
+      FindBgrtTableFromRsdp (Handoff->AcpiRsdpAddress);
+  if ((Table == NULL) || !bgrt_table_is_valid (Table)) {
+    return;
+  }
+  if (Table->ImageType != BGRT_IMAGE_TYPE_BITMAP) {
+    return;
+  }
+
+  UINT64 ImageAddress = bgrt_table_image_address (Table);
+  if (ImageAddress == 0) {
+    return;
+  }
+
+  bgrt_bitmap_info_t Info;
+  if (!bgrt_parse_bitmap ((CONST VOID *)(UINTN)ImageAddress,
+                          BGRT_MAX_IMAGE_BYTES, &Info)) {
+    return;
+  }
+
+  Handoff->BgrtImageAddress  = ImageAddress;
+  Handoff->BgrtImageOffsetX  = bgrt_table_image_offset_x (Table);
+  Handoff->BgrtImageOffsetY  = bgrt_table_image_offset_y (Table);
+  Handoff->BgrtImageWidth    = Info.width;
+  Handoff->BgrtImageHeight   = Info.height;
+  Handoff->BgrtImageBitCount = (UINT16)Info.bit_count;
+  Handoff->BgrtTableStatus   = Table->Status;
+  Handoff->BgrtValid         = 1;
 }
 
 STATIC
@@ -936,6 +1075,7 @@ UefiMain (
 
   DiscoverSmbios (SystemTable, Handoff);
   DiscoverAcpiRsdp (SystemTable, Handoff);
+  DiscoverBgrt (Handoff);
 
   {
     EFI_LOADED_IMAGE_PROTOCOL *LoadedImage = NULL;
