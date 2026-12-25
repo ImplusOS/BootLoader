@@ -83,11 +83,16 @@ protected_read_return:
     mov eax, -1
     ret
 
+; void bios_enter_kernel64(uint64_t entry, uint32_t boot_info, uint32_t kernel_pdpt)
 bios_enter_kernel64:
     mov eax, [esp + 4]
     mov [kernel_entry32], eax
     mov eax, [esp + 8]
+    mov [kernel_entry32 + 4], eax
+    mov eax, [esp + 12]
     mov [kernel_boot_info32], eax
+    mov eax, [esp + 16]
+    mov [kernel_pdpt32], eax
 
     call setup_long_mode_tables
 
@@ -119,6 +124,13 @@ setup_long_mode_tables:
     or eax, 0x003
     mov [pml4_table], eax
     mov dword [pml4_table + 4], 0
+
+    ; The boot manager's PDPT for the kernel image, which runs in the last
+    ; 512 GiB of the address space.
+    mov eax, [kernel_pdpt32]
+    or eax, 0x003
+    mov [pml4_table + 511 * 8], eax
+    mov dword [pml4_table + 511 * 8 + 4], 0
 
     mov esi, pd_tables
     xor ecx, ecx
@@ -192,6 +204,7 @@ global kernel_boot_info32
 
 kernel_entry32: dq 0
 kernel_boot_info32: dq 0
+kernel_pdpt32: dd 0
 pm_saved_esp: dd 0
 pm_saved_ebx: dd 0
 pm_saved_esi: dd 0
