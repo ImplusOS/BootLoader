@@ -1,6 +1,6 @@
 BITS 32
 
-%include "stage2_constants.inc"
+%include "Stage2_Constants.inc"
 
 section .text
 global bios_read_sectors32

@@ -1,7 +1,7 @@
 BITS 16
 ORG 0x7C00
 
-%include "stage2_constants.inc"
+%include "Stage2_Constants.inc"
 
 %define STAGE2_SEG      0x0000
 %define STAGE2_OFF      0x8000

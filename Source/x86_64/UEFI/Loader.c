@@ -13,7 +13,7 @@
 #include <Protocol/SimpleFileSystem.h>
 
 #include "../../../../BootManager/Source/Handoff.h"
-#include "../../../../BootManager/Source/Bgrt.h"
+#include "../../../../BootManager/Source/BGRT.h"
 #include "../../../../BootManager/Source/ISO9660.h"
 
 #define ISO_SECTOR_SIZE         2048U
