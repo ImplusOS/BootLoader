@@ -13,8 +13,8 @@
 #include <Protocol/SimpleFileSystem.h>
 
 #include "../../../../BootManager/Source/Handoff.h"
-#include "../../../../BootManager/Source/BGRT.h"
-#include "../../../../BootManager/Source/ISO9660.h"
+#include "../../../../BootManager/Source/ACPI/BGRT.h"
+#include "../../../../BootManager/Source/FileSystem/ISO9660.h"
 
 #define ISO_SECTOR_SIZE         2048U
 #define MAX_MEDIA_BLOCK_SIZE    4096U
