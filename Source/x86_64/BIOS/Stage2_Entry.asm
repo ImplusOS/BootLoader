@@ -74,7 +74,6 @@ collect_e820:
     popad
     ret
 
-; Pick the largest 32-bit linear mode up to 1920x1080.
 setup_vbe:
     mov dword [vbe_controller], 'VBE2'
     mov di, vbe_controller
@@ -102,15 +101,15 @@ setup_vbe:
     cmp ax, 0x004F
     jne .next_mode
 
-    mov ax, [vbe_candidate]             ; supported, colour, graphics, linear
+    mov ax, [vbe_candidate]
     and ax, 0x0099
     cmp ax, 0x0099
     jne .next_mode
-    cmp byte [vbe_candidate + 25], 32   ; bits per pixel
+    cmp byte [vbe_candidate + 25], 32
     jne .next_mode
-    cmp byte [vbe_candidate + 27], 6    ; direct colour
+    cmp byte [vbe_candidate + 27], 6
     jne .next_mode
-    cmp byte [vbe_candidate + 32], 16   ; red position: XRGB8888
+    cmp byte [vbe_candidate + 32], 16
     jne .next_mode
     movzx eax, word [vbe_candidate + 18]
     cmp eax, 1920
@@ -142,7 +141,6 @@ setup_vbe:
     cmp ax, 0x004F
     je .done
 .none:
-    ; No usable mode: leave an all-zero description, i.e. no framebuffer.
     mov di, vbe_mode_info
     mov cx, 256
     xor al, al

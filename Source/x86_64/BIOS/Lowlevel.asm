@@ -6,9 +6,6 @@ section .text
 global bios_read_sectors32
 global bios_enter_kernel64
 
-; int bios_read_sectors32(uint32_t drive, uint32_t lba_low, uint32_t lba_high,
-;                         uint32_t count, void *buffer)
-; count is at most BIOS_READ_MAX_SECTORS.
 bios_read_sectors32:
     mov [pm_saved_ebx], ebx
     mov [pm_saved_esi], esi
@@ -31,7 +28,6 @@ bios_read_sectors32:
 
 BITS 16
 protected16_to_real:
-    ; Real mode needs 64 KiB segment limits.
     mov ax, DATA16_SEL
     mov ds, ax
     mov es, ax
@@ -110,7 +106,6 @@ protected_read_return:
     mov eax, -1
     ret
 
-; void bios_enter_kernel64(uint64_t entry, uint32_t boot_info, uint32_t pml4)
 bios_enter_kernel64:
     cli
     mov eax, [esp + 4]
@@ -121,13 +116,12 @@ bios_enter_kernel64:
     mov [kernel_boot_info32], eax
     mov ebx, [esp + 16]
 
-    ; The BIOS left the 8259 lines on vectors 8-15 and 0x70-0x77.
     mov al, 0xFF
     out 0x21, al
     out 0xA1, al
 
     mov eax, cr4
-    or eax, (1 << 5) | (1 << 9) | (1 << 10)     ; PAE, OSFXSR, OSXMMEXCPT
+    or eax, (1 << 5) | (1 << 9) | (1 << 10)
     mov cr4, eax
 
     mov cr3, ebx
@@ -138,8 +132,8 @@ bios_enter_kernel64:
     wrmsr
 
     mov eax, cr0
-    and eax, ~((1 << 2) | (1 << 3))             ; EM, TS
-    or eax, (1 << 31) | (1 << 1)                ; PG, MP
+    and eax, ~((1 << 2) | (1 << 3))
+    or eax, (1 << 31) | (1 << 1)
     mov cr0, eax
 
     jmp CODE64_SEL:long_mode_start
@@ -152,7 +146,7 @@ long_mode_start:
     mov fs, ax
     mov gs, ax
     mov ss, ax
-    mov rsp, 0x90000 - 8        ; as after a call
+    mov rsp, 0x90000 - 8
     xor ebp, ebp
     mov rdi, qword [rel kernel_boot_info32]
     mov rax, qword [rel kernel_entry32]

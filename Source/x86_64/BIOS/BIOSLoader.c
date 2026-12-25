@@ -1,6 +1,5 @@
 #include "BIOS_Handoff.h"
 
-/* Stage 2: load the boot manager from the sectors after this loader. */
 void bios_loader_main(BIOS_BOOT_PARAMS *params)
 {
     if (!params || params->signature != BIOS_BOOT_PARAMS_SIGNATURE) {

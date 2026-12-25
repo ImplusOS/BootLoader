@@ -58,5 +58,4 @@ dap:
     dw 0
     dq 0
 
-; The rest of the sector is the partition table and the 0x55AA signature.
 times 440 - ($ - $$) db 0
