@@ -2,7 +2,7 @@
 #include "../../../../BootManager/Source/ISO9660.h"
 #include <stdint.h>
 #include <stddef.h>
-#include "Interfaces/hal_cpu.h"
+#include "Interfaces/HAL_CPU.h"
 
 #define SECTOR_SIZE 512u
 #define ISO_SECTOR_SIZE 2048u

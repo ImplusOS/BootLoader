@@ -1,6 +1,6 @@
 BITS 16
 
-%include "BootManager/BIOS/stage2_constants.inc"
+%include "BootManager/BIOS/Stage2_Constants.inc"
 
 section .text.stage2
 global bios_stage2_start
