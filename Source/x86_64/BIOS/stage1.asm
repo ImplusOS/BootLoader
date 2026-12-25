@@ -1,11 +1,10 @@
 BITS 16
 ORG 0x7C00
 
+%include "stage2_constants.inc"
+
 %define STAGE2_SEG      0x0000
 %define STAGE2_OFF      0x8000
-%ifndef STAGE2_SECTORS
-%define STAGE2_SECTORS  96
-%endif
 
 start:
     cli
@@ -19,10 +18,10 @@ start:
     mov [boot_drive], dl
 
     mov si, dap
-    mov word [si + 2], STAGE2_SECTORS
+    mov word [si + 2], BIOS_STAGE2_SECTORS
     mov word [si + 4], STAGE2_OFF
     mov word [si + 6], STAGE2_SEG
-    mov dword [si + 8], 1
+    mov dword [si + 8], BIOS_STAGE2_LBA
     mov dword [si + 12], 0
 
     mov ah, 0x42
@@ -59,5 +58,5 @@ dap:
     dw 0
     dq 0
 
-times 510 - ($ - $$) db 0
-dw 0xAA55
+; The rest of the sector is the partition table and the 0x55AA signature.
+times 440 - ($ - $$) db 0

@@ -1,10 +1,12 @@
 BITS 16
 
-%include "BootManager/BIOS/Stage2_Constants.inc"
+%include "stage2_constants.inc"
 
 section .text.stage2
 global bios_stage2_start
-extern bootmanager_bios_main
+extern bios_loader_main
+extern __bss_start
+extern __bss_end
 
 bios_stage2_start:
     cli
@@ -14,12 +16,19 @@ bios_stage2_start:
     mov ss, ax
     mov sp, 0x7000
     sti
+    cld
 
     mov [boot_drive], dl
+
+    mov di, __bss_start
+    mov cx, __bss_end
+    sub cx, di
+    xor al, al
+    rep stosb
+
     call enable_a20
     call collect_e820
     call setup_vbe
-    call find_acpi_rsdp
 
     cli
     extern gdt_descriptor
@@ -30,8 +39,11 @@ bios_stage2_start:
     jmp CODE32_SEL:protected_start
 
 enable_a20:
+    mov ax, 0x2401
+    int 0x15
     in al, 0x92
     or al, 2
+    and al, 0xFE
     out 0x92, al
     ret
 
@@ -54,52 +66,89 @@ collect_e820:
     add bp, 24
     inc dword [e820_count]
 .e820_skip:
+    cmp bp, BIOS_MEMORY_MAP_MAX * 24
+    jae .e820_done
     test ebx, ebx
     jnz .e820_next
 .e820_done:
     popad
     ret
 
+; Pick the largest 32-bit linear mode up to 1920x1080.
 setup_vbe:
-    push es
-    xor ax, ax
-    mov es, ax
+    mov dword [vbe_controller], 'VBE2'
+    mov di, vbe_controller
+    mov ax, 0x4F00
+    int 0x10
+    cmp ax, 0x004F
+    jne .none
+    lfs si, [vbe_controller + 14]
 
-    mov di, vbe_mode_info
+.next_mode:
+    mov cx, [fs:si]
+    add si, 2
+    cmp cx, 0xFFFF
+    je .select
+
+    push si
+    push fs
+    push cx
+    mov di, vbe_candidate
     mov ax, 0x4F01
-    mov cx, 0x143
     int 0x10
+    pop cx
+    pop fs
+    pop si
     cmp ax, 0x004F
-    jne .try_24bpp
-    cmp byte [vbe_mode_info + 25], 32
-    jne .try_24bpp
-    mov ax, 0x4F02
-    mov bx, 0x4143
-    int 0x10
-    cmp ax, 0x004F
-    jne .try_24bpp
-    mov word [vbe_selected_mode], 0x143
-    jmp .done
+    jne .next_mode
 
-.try_24bpp:
+    mov ax, [vbe_candidate]             ; supported, colour, graphics, linear
+    and ax, 0x0099
+    cmp ax, 0x0099
+    jne .next_mode
+    cmp byte [vbe_candidate + 25], 32   ; bits per pixel
+    jne .next_mode
+    cmp byte [vbe_candidate + 27], 6    ; direct colour
+    jne .next_mode
+    cmp byte [vbe_candidate + 32], 16   ; red position: XRGB8888
+    jne .next_mode
+    movzx eax, word [vbe_candidate + 18]
+    cmp eax, 1920
+    ja .next_mode
+    movzx edx, word [vbe_candidate + 20]
+    cmp edx, 1080
+    ja .next_mode
+    mul edx
+    cmp eax, [vbe_best_area]
+    jbe .next_mode
+
+    mov [vbe_best_area], eax
+    mov [vbe_selected_mode], cx
+    push si
+    mov si, vbe_candidate
     mov di, vbe_mode_info
-    mov ax, 0x4F01
-    mov cx, 0x118
-    int 0x10
-    cmp ax, 0x004F
-    jne .done
-    mov ax, 0x4F02
-    mov bx, 0x4118
-    int 0x10
-    cmp ax, 0x004F
-    jne .done
-    mov word [vbe_selected_mode], 0x118
+    mov cx, 256
+    rep movsb
+    pop si
+    jmp .next_mode
 
+.select:
+    cmp dword [vbe_best_area], 0
+    je .none
+    mov ax, 0x4F02
+    mov bx, [vbe_selected_mode]
+    or bx, 0x4000
+    int 0x10
+    cmp ax, 0x004F
+    je .done
+.none:
+    ; No usable mode: leave an all-zero description, i.e. no framebuffer.
+    mov di, vbe_mode_info
+    mov cx, 256
+    xor al, al
+    rep stosb
+    mov word [vbe_selected_mode], 0
 .done:
-    pop es
-    ret
-
-find_acpi_rsdp:
     ret
 
 BITS 32
@@ -114,7 +163,7 @@ protected_start:
 
     call build_boot_params
     push dword BIOS_BOOT_INFO_ADDRESS
-    call bootmanager_bios_main
+    call bios_loader_main
 .halt:
     cli
     hlt
@@ -164,12 +213,8 @@ build_boot_params:
 
     mov dword [BIOS_BOOT_INFO_ADDRESS + 64], 24
 
-    mov eax, [acpi_rsdp_ptr]
-    mov [BIOS_BOOT_INFO_ADDRESS + 68], eax
-    mov dword [BIOS_BOOT_INFO_ADDRESS + 72], 0
-
-    extern bios_read_sector32
-    mov dword [BIOS_BOOT_INFO_ADDRESS + 76], bios_read_sector32
+    extern bios_read_sectors32
+    mov dword [BIOS_BOOT_INFO_ADDRESS + 76], bios_read_sectors32
     extern bios_enter_kernel64
     mov dword [BIOS_BOOT_INFO_ADDRESS + 80], bios_enter_kernel64
     ret
@@ -177,11 +222,9 @@ build_boot_params:
 section .data
 global boot_drive
 global e820_count
-global acpi_rsdp_ptr
 
 boot_drive: db 0
 e820_count: dd 0
-acpi_rsdp_ptr: dd 0
 
 section .bss
 global vbe_mode_info
@@ -189,4 +232,7 @@ global vbe_selected_mode
 
 alignb 16
 vbe_mode_info:      resb 256
+vbe_candidate:      resb 256
+vbe_controller:     resb 512
+vbe_best_area:      resd 1
 vbe_selected_mode:  resw 1

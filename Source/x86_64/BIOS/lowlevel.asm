@@ -1,17 +1,20 @@
 BITS 32
 
-%include "BootManager/BIOS/stage2_constants.inc"
+%include "stage2_constants.inc"
 
 section .text
-global bios_read_sector32
+global bios_read_sectors32
 global bios_enter_kernel64
 
-bios_read_sector32:
-    mov [pm_saved_esp], esp
+; int bios_read_sectors32(uint32_t drive, uint32_t lba_low, uint32_t lba_high,
+;                         uint32_t count, void *buffer)
+; count is at most BIOS_READ_MAX_SECTORS.
+bios_read_sectors32:
     mov [pm_saved_ebx], ebx
     mov [pm_saved_esi], esi
     mov [pm_saved_edi], edi
     mov [pm_saved_ebp], ebp
+    mov [pm_saved_esp], esp
     mov eax, [esp + 4]
     mov [rm_drive], al
     mov eax, [esp + 8]
@@ -19,6 +22,8 @@ bios_read_sector32:
     mov eax, [esp + 12]
     mov [rm_dap + 12], eax
     mov eax, [esp + 16]
+    mov [rm_count], ax
+    mov eax, [esp + 20]
     mov [rm_dest], eax
 
     cli
@@ -26,6 +31,13 @@ bios_read_sector32:
 
 BITS 16
 protected16_to_real:
+    ; Real mode needs 64 KiB segment limits.
+    mov ax, DATA16_SEL
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    mov ss, ax
     mov eax, cr0
     and eax, 0xFFFFFFFE
     mov cr0, eax
@@ -35,18 +47,32 @@ real_mode_read:
     xor ax, ax
     mov ds, ax
     mov es, ax
+    mov fs, ax
+    mov gs, ax
     mov ss, ax
-    mov sp, 0x6F00
+    mov esp, 0x6F00
+    sti
 
-    mov byte [rm_status], 1
+    mov byte [rm_tries], 3
+.try:
+    mov ax, [rm_count]
+    mov [rm_dap + 2], ax
     mov si, rm_dap
     mov ah, 0x42
     mov dl, [rm_drive]
     int 0x13
-    jc .done
     mov byte [rm_status], 0
+    jnc .done
+    mov byte [rm_status], 1
+    dec byte [rm_tries]
+    jz .done
+    xor ah, ah
+    mov dl, [rm_drive]
+    int 0x13
+    jmp .try
 .done:
     cli
+    cld
     lgdt [gdt_descriptor]
     mov eax, cr0
     or eax, 1
@@ -65,9 +91,10 @@ protected_read_return:
 
     cmp byte [rm_status], 0
     jne .error
-    mov esi, 0x7C00
+    mov esi, BIOS_BOUNCE_ADDRESS
     mov edi, [rm_dest]
-    mov ecx, 512 / 4
+    movzx ecx, word [rm_count]
+    shl ecx, 9 - 2
     rep movsd
     mov ebx, [pm_saved_ebx]
     mov esi, [pm_saved_esi]
@@ -83,25 +110,27 @@ protected_read_return:
     mov eax, -1
     ret
 
-; void bios_enter_kernel64(uint64_t entry, uint32_t boot_info, uint32_t kernel_pdpt)
+; void bios_enter_kernel64(uint64_t entry, uint32_t boot_info, uint32_t pml4)
 bios_enter_kernel64:
+    cli
     mov eax, [esp + 4]
     mov [kernel_entry32], eax
     mov eax, [esp + 8]
     mov [kernel_entry32 + 4], eax
     mov eax, [esp + 12]
     mov [kernel_boot_info32], eax
-    mov eax, [esp + 16]
-    mov [kernel_pdpt32], eax
+    mov ebx, [esp + 16]
 
-    call setup_long_mode_tables
+    ; The BIOS left the 8259 lines on vectors 8-15 and 0x70-0x77.
+    mov al, 0xFF
+    out 0x21, al
+    out 0xA1, al
 
     mov eax, cr4
-    or eax, 1 << 5
+    or eax, (1 << 5) | (1 << 9) | (1 << 10)     ; PAE, OSFXSR, OSXMMEXCPT
     mov cr4, eax
 
-    mov eax, pml4_table
-    mov cr3, eax
+    mov cr3, ebx
 
     mov ecx, 0xC0000080
     rdmsr
@@ -109,64 +138,22 @@ bios_enter_kernel64:
     wrmsr
 
     mov eax, cr0
-    or eax, 0x80000000
+    and eax, ~((1 << 2) | (1 << 3))             ; EM, TS
+    or eax, (1 << 31) | (1 << 1)                ; PG, MP
     mov cr0, eax
 
     jmp CODE64_SEL:long_mode_start
-
-setup_long_mode_tables:
-    mov edi, pml4_table
-    mov ecx, 4096 * 6 / 4
-    xor eax, eax
-    rep stosd
-
-    mov eax, pdpt_table
-    or eax, 0x003
-    mov [pml4_table], eax
-    mov dword [pml4_table + 4], 0
-
-    ; The boot manager's PDPT for the kernel image, which runs in the last
-    ; 512 GiB of the address space.
-    mov eax, [kernel_pdpt32]
-    or eax, 0x003
-    mov [pml4_table + 511 * 8], eax
-    mov dword [pml4_table + 511 * 8 + 4], 0
-
-    mov esi, pd_tables
-    xor ecx, ecx
-.pdpt_loop:
-    mov eax, esi
-    or eax, 0x003
-    mov [pdpt_table + ecx * 8], eax
-    mov dword [pdpt_table + ecx * 8 + 4], 0
-
-    xor edx, edx
-.pd_loop:
-    mov eax, ecx
-    shl eax, 30
-    mov ebx, edx
-    shl ebx, 21
-    add eax, ebx
-    or eax, 0x083
-    mov [esi + edx * 8], eax
-    mov dword [esi + edx * 8 + 4], 0
-    inc edx
-    cmp edx, 512
-    jne .pd_loop
-
-    add esi, 4096
-    inc ecx
-    cmp ecx, 4
-    jne .pdpt_loop
-    ret
 
 BITS 64
 long_mode_start:
     mov ax, DATA32_SEL
     mov ds, ax
     mov es, ax
+    mov fs, ax
+    mov gs, ax
     mov ss, ax
-    mov rsp, 0x90000
+    mov rsp, 0x90000 - 8        ; as after a call
+    xor ebp, ebp
     mov rdi, qword [rel kernel_boot_info32]
     mov rax, qword [rel kernel_entry32]
     jmp rax
@@ -184,6 +171,7 @@ gdt_start:
     dq 0x00CF92000000FFFF
     dq 0x00009A000000FFFF
     dq 0x00AF9A000000FFFF
+    dq 0x000092000000FFFF
 gdt_end:
 
 gdt_descriptor:
@@ -199,30 +187,23 @@ global rm_dest
 global rm_drive
 global rm_status
 global rm_dap
-global kernel_entry32
-global kernel_boot_info32
 
 kernel_entry32: dq 0
 kernel_boot_info32: dq 0
-kernel_pdpt32: dd 0
 pm_saved_esp: dd 0
 pm_saved_ebx: dd 0
 pm_saved_esi: dd 0
 pm_saved_edi: dd 0
 pm_saved_ebp: dd 0
 rm_dest: dd 0
+rm_count: dw 0
+rm_tries: db 0
 rm_drive: db 0
 rm_status: db 0
 rm_dap:
     db 0x10
     db 0
-    dw 1
-    dw 0x7C00
     dw 0
+    dw 0
+    dw BIOS_BOUNCE_SEGMENT
     dq 0
-
-section .bss
-alignb 4096
-pml4_table: resb 4096
-pdpt_table: resb 4096
-pd_tables: resb 4096 * 4
